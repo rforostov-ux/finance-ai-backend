@@ -5,15 +5,28 @@ from collections import defaultdict
 from app.database import get_db
 from app.models.user import User
 from app.models.transaction import Transaction, TransactionType
-from app.services.gemini import analyze_finances, chat_with_assistant
+from app.services.gemini import analyze_finances, chat_with_assistant, parse_transaction
 from app.services.auth_service import get_current_user
+from app.schemas.transaction import TransactionCreate
 from pydantic import BaseModel
+import json
 
 router = APIRouter()
 
 class ChatMessage(BaseModel):
     message: str
     history: list = []
+
+class TransactionResult(BaseModel):
+    detected: bool
+    amount: float | None = None
+    type: str | None = None
+    category: str | None = None
+    description: str | None = None
+
+class ChatResponse(BaseModel):
+    response: str
+    transaction: TransactionResult | None = None
 
 @router.get("/analyze")
 def analyze(
@@ -22,7 +35,6 @@ def analyze(
 ):
     try:
         since = datetime.utcnow() - timedelta(days=30)
-
         transactions = db.query(Transaction).filter(
             Transaction.user_id == current_user.id,
             Transaction.date >= since
@@ -74,10 +86,41 @@ def analyze(
 @router.post("/chat")
 def chat(
     body: ChatMessage,
+    db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user)
 ):
     try:
+        transaction_data = parse_transaction(body.message)
+        print(f"DEBUG parse_transaction result: {transaction_data}")  # добавь эту строку
+
+        created_transaction = None
+
+        if transaction_data and transaction_data.get("detected"):
+            t = Transaction(
+                amount=transaction_data["amount"],
+                type=TransactionType(transaction_data["type"]),
+                category=transaction_data["category"],
+                description=transaction_data.get("description"),
+                user_id=current_user.id
+            )
+            db.add(t)
+            db.commit()
+            db.refresh(t)
+            created_transaction = TransactionResult(
+                detected=True,
+                amount=transaction_data["amount"],
+                type=transaction_data["type"],
+                category=transaction_data["category"],
+                description=transaction_data.get("description")
+            )
+
         response = chat_with_assistant(body.message, body.history)
-        return {"response": response}
+
+        return ChatResponse(
+            response=response,
+            transaction=created_transaction
+        )
+
     except Exception as e:
-        return {"response": "AI временно недоступен. Попробуйте позже."}
+        print(f"DEBUG chat error: {e}")  # добавь эту строку
+        return ChatResponse(response=f"Ошибка: {str(e)[:200]}")

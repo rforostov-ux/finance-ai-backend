@@ -17,6 +17,7 @@ app.include_router(goals.router, prefix="/goals", tags=["goals"])
 app.include_router(analytics.router, prefix="/analytics", tags=["analytics"])
 app.include_router(ai.router, prefix="/ai", tags=["ai"])
 
+
 @app.get("/")
 def root():
     return {"status": "ok"}
